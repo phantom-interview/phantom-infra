@@ -1,0 +1,266 @@
+name: Verify
+
+# Triggered by the application repository via repository_dispatch.
+# Command output is suppressed; detailed results are published to a private reporting repository.
+on:
+  repository_dispatch:
+    types: [api-pr, api-commit]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "commit SHA"
+        required: true
+      ref:
+        description: "branch (main or production)"
+        default: main
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.client_payload.pr || github.event.client_payload.ref || inputs.ref }}
+  cancel-in-progress: true
+
+env:
+  SHA: ${{ github.event.client_payload.sha || inputs.sha }}
+  REF: ${{ github.event.client_payload.ref || inputs.ref }}
+  API_REPO: ${{ secrets.API_REPO_NAME }}
+  ALLURE_VERSION: "2.30.0"
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    env:
+      STATUS: phantom/coverage
+      PHANTOM_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/phantom_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: phantom_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Mask identifiers
+        run: |
+          echo "::add-mask::${SHA}"
+          echo "::add-mask::${API_REPO}"
+
+      - name: Mark pending
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+        run: |
+          gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
+            -f state=pending -f context="${STATUS}" -f description="verification running"
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.API_REPO }}
+          ref: ${{ env.SHA }}
+          ssh-key: ${{ secrets.API_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: api
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Verify (output suppressed)
+        id: tests
+        working-directory: api
+        run: |
+          set +e
+          (
+            set -euo pipefail
+            uv sync --frozen
+            uv run ruff check .
+            uv run ruff format --check .
+            uv run mypy src
+            mkdir -p reports
+            uv run pytest -q --junitxml=reports/junit.xml --alluredir=allure-results \
+              --cov=phantom_api --cov-report=json:coverage.json --cov-fail-under=72
+            cd phantom-contracts
+            uv sync
+            uv run ruff check .
+            uv run pytest -q
+          ) > /tmp/verify.log 2>&1
+          CODE=$?
+          set -e
+          echo "exit_code=${CODE}" >> "$GITHUB_OUTPUT"
+          if [ "${CODE}" -ne 0 ]; then echo "Verification failed; the report will contain the details"; fi
+
+      - name: Publish report (output suppressed)
+        if: always()
+        id: report
+        env:
+          REPORTS_REPO: ${{ secrets.REPORTS_REPO }}
+          REPORTS_DEPLOY_KEY: ${{ secrets.REPORTS_DEPLOY_KEY }}
+        run: |
+          set +e
+          (
+            set -euo pipefail
+            case "${REF}" in
+              main) ENVIRONMENT=staging ;;
+              production) ENVIRONMENT=production ;;
+              *) ENVIRONMENT=pr ;;
+            esac
+            echo "ENVIRONMENT=${ENVIRONMENT}" >> "$GITHUB_ENV"
+
+            if [ -z "${REPORTS_REPO}" ] || [ -z "${REPORTS_DEPLOY_KEY}" ]; then
+              echo "::warning::report repository is not configured"; exit 0
+            fi
+            printf '%s' "${REPORTS_DEPLOY_KEY}" > /tmp/reports_key
+            chmod 600 /tmp/reports_key
+            export GIT_SSH_COMMAND="ssh -i /tmp/reports_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            git clone --depth 1 "git@github.com:${REPORTS_REPO}.git" /tmp/reports
+
+            # Keep Allure trends: reuse the previous report's history for this environment.
+            if [ -d "/tmp/reports/latest-${ENVIRONMENT}/history" ]; then
+              cp -r "/tmp/reports/latest-${ENVIRONMENT}/history" api/allure-results/history
+            fi
+
+            curl -fsSL "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz" \
+              | tar -xz -C /tmp
+            printf 'environment=%s\ncommit=%s\nref=%s\n' "${ENVIRONMENT}" "${SHA}" "${REF}" \
+              > api/allure-results/environment.properties
+            /tmp/allure-${ALLURE_VERSION}/bin/allure generate api/allure-results \
+              -o /tmp/allure-report --clean
+
+            DEST="/tmp/reports/${ENVIRONMENT}/${SHA:0:7}-${GITHUB_RUN_ID}"
+            rm -rf "${DEST}"; mkdir -p "${DEST}"
+            cp -r /tmp/allure-report/. "${DEST}/"
+            rm -rf "/tmp/reports/latest-${ENVIRONMENT}"
+            cp -r /tmp/allure-report "/tmp/reports/latest-${ENVIRONMENT}"
+
+            # Retention: keep the newest 50 run directories per environment.
+            if [ -d "/tmp/reports/${ENVIRONMENT}" ]; then
+              ls -1dt "/tmp/reports/${ENVIRONMENT}"/*/ 2>/dev/null | tail -n +51 | xargs -r rm -rf
+            fi
+
+            cd /tmp/reports
+            git add .
+            git -c user.name="phantom-ci" -c user.email="ci@phantominterview.in" \
+              commit -m "report ${ENVIRONMENT} ${SHA:0:7}" > /dev/null 2>&1 || true
+            git push origin HEAD:main > /dev/null 2>&1
+            echo "report_url=https://github.com/${REPORTS_REPO}/tree/main/${ENVIRONMENT}/${SHA:0:7}-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+          ) > /tmp/allure.log 2>&1
+          set -e
+          if [ $? -ne 0 ]; then echo "::warning::Allure report generation failed"; fi
+
+      - name: Report result
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+          TEST_EXIT: ${{ steps.tests.outputs.exit_code }}
+          REPORT_URL: ${{ steps.report.outputs.report_url }}
+        run: |
+          set -euo pipefail
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          TARGET="${REPORT_URL:-${RUN_URL}}"
+          if [ "${TEST_EXIT}" = "0" ]; then
+            STATE=success; DESC="verification passed — deployable"
+          else
+            STATE=failure; DESC="verification failed — not deployable"
+          fi
+          gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
+            -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${TARGET}"
+          gh api -X POST "repos/${API_REPO}/check-runs" \
+            -f name="phantom/coverage" -f head_sha="${SHA}" -f status=completed \
+            -f conclusion="${STATE}" \
+            -f "output[title]=Verification ${STATE}" \
+            -f "output[summary]=${DESC}. Detailed report: ${TARGET}" \
+            > /dev/null || echo "::warning::check-run not created (grant Checks: write to API_STATUS_TOKEN)"
+
+  staging:
+    needs: coverage
+    if: >-
+      needs.coverage.result == 'success' &&
+      github.event_name == 'repository_dispatch' &&
+      github.event.client_payload.ref == 'main' &&
+      github.event.client_payload.pr == ''
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      STATUS: phantom/staging-e2e
+      BASE_URL: ${{ secrets.STAGING_BASE_URL }}
+      DEPLOY_HOOK: ${{ secrets.STAGING_DEPLOY_HOOK }}
+    steps:
+      - name: Mask identifiers
+        run: |
+          echo "::add-mask::${SHA}"
+          echo "::add-mask::${API_REPO}"
+          echo "::add-mask::${BASE_URL}"
+
+      - name: Mark pending
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+        run: |
+          gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
+            -f state=pending -f context="${STATUS}" -f description="staging deploy + E2E"
+
+      - name: Head check
+        id: head
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+        run: |
+          HEAD=$(gh api "repos/${API_REPO}/commits/main" --jq .sha)
+          if [ "${HEAD}" != "${SHA}" ]; then echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Deploy (output suppressed)
+        if: steps.head.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          if [ -z "${DEPLOY_HOOK}" ]; then echo "deploy hook not configured"; exit 1; fi
+          curl -fsS -X POST "${DEPLOY_HOOK}" > /dev/null 2>&1
+
+      - name: Wait for deployment (output suppressed)
+        if: steps.head.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 90); do
+            COMMIT=$(curl -fsS "${BASE_URL}/health" 2>/dev/null | jq -r '.commit // ""')
+            if [ "${COMMIT}" = "${SHA:0:12}" ]; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+
+      - name: Smoke (output suppressed)
+        if: steps.head.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          for path in /health /health/ready /api/public/payments/pricing /api/public/blogs /api/desktop/auth/registration-settings; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}${path}")
+            [ "${code}" = "200" ] || exit 1
+          done
+
+      - name: Report result
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+        run: |
+          set -euo pipefail
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "${{ steps.head.outputs.ok }}" != "true" ]; then
+            DESC="superseded by a newer commit"; STATE=success
+          elif [ "${{ job.status }}" = "success" ]; then
+            DESC="staging verified — deployable"; STATE=success
+          else
+            DESC="staging verification failed — not deployable"; STATE=failure
+          fi
+          gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
+            -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${RUN_URL}"
