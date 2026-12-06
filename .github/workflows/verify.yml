@@ -25,6 +25,7 @@ concurrency:
 env:
   SHA: ${{ github.event.client_payload.sha || inputs.sha }}
   REF: ${{ github.event.client_payload.ref || inputs.ref }}
+  PR: ${{ github.event.client_payload.pr || '' }}
   API_REPO: ${{ secrets.API_REPO_NAME }}
   ALLURE_VERSION: "2.30.0"
 
@@ -47,6 +48,17 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
+      - name: Validate configuration
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+        run: |
+          if [ -z "${API_REPO}" ]; then
+            echo "::error::API_REPO_NAME secret is not set"; exit 1
+          fi
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::API_STATUS_TOKEN secret is not set"; exit 1
+          fi
+
       - name: Mask identifiers
         run: |
           echo "::add-mask::${SHA}"
@@ -114,11 +126,13 @@ jobs:
           set +e
           (
             set -euo pipefail
-            case "${REF}" in
-              main) ENVIRONMENT=staging ;;
-              production) ENVIRONMENT=production ;;
-              *) ENVIRONMENT=pr ;;
-            esac
+            if [ -n "${PR}" ]; then
+              ENVIRONMENT=pr
+            elif [ "${REF}" = "production" ]; then
+              ENVIRONMENT=production
+            else
+              ENVIRONMENT=staging
+            fi
             echo "ENVIRONMENT=${ENVIRONMENT}" >> "$GITHUB_ENV"
 
             if [ -z "${REPORTS_REPO}" ] || [ -z "${REPORTS_DEPLOY_KEY}" ]; then
@@ -200,6 +214,17 @@ jobs:
       BASE_URL: ${{ secrets.STAGING_BASE_URL }}
       DEPLOY_HOOK: ${{ secrets.STAGING_DEPLOY_HOOK }}
     steps:
+      - name: Validate configuration
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+        run: |
+          if [ -z "${API_REPO}" ]; then
+            echo "::error::API_REPO_NAME secret is not set"; exit 1
+          fi
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::API_STATUS_TOKEN secret is not set"; exit 1
+          fi
+
       - name: Mask identifiers
         run: |
           echo "::add-mask::${SHA}"
