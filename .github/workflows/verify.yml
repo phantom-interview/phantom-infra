@@ -174,7 +174,10 @@ jobs:
             echo "report_url=https://github.com/${REPORTS_REPO}/tree/main/${ENVIRONMENT}/${SHA:0:7}-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
           ) > /tmp/allure.log 2>&1
           set -e
-          if [ $? -ne 0 ]; then echo "::warning::Allure report generation failed"; fi
+          if [ $? -ne 0 ]; then
+            echo "::warning::Allure report generation failed"
+            echo "Allure report was not published — check REPORTS_REPO and REPORTS_DEPLOY_KEY." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Report result
         if: always()
@@ -270,7 +273,7 @@ jobs:
           set -euo pipefail
           for path in /health /health/ready /api/public/payments/pricing /api/public/blogs /api/desktop/auth/registration-settings; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}${path}")
-            [ "${code}" = "200" ] || exit 1
+            if [ "${code}" != "200" ]; then echo "smoke failed: ${path} -> ${code}"; exit 1; fi
           done
 
       - name: Report result
