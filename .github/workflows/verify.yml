@@ -124,6 +124,7 @@ jobs:
         env:
           REPORTS_REPO: ${{ secrets.REPORTS_REPO }}
           REPORTS_DEPLOY_KEY: ${{ secrets.REPORTS_DEPLOY_KEY }}
+          REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
         run: |
           set +e
           STAGE_FILE=/tmp/report_stage
@@ -139,9 +140,16 @@ jobs:
             fi
             echo "ENVIRONMENT=${ENVIRONMENT}" >> "$GITHUB_ENV"
 
-            if [ -z "${REPORTS_REPO}" ] || [ -z "${REPORTS_DEPLOY_KEY}" ]; then
+            if [ -z "${REPORTS_REPO}" ] || { [ -z "${REPORTS_DEPLOY_KEY}" ] && [ -z "${REPORTS_TOKEN}" ]; }; then
               echo "::warning::report repository is not configured"; exit 0
             fi
+            if [ -n "${REPORTS_TOKEN}" ]; then
+              echo "::add-mask::${REPORTS_TOKEN}"
+              echo "clone" > "${STAGE_FILE}"
+              if ! git clone --depth 1 "https://x-access-token:${REPORTS_TOKEN}@github.com/${REPORTS_REPO}.git" /tmp/reports > /tmp/clone.log 2>&1; then
+                echo "clone:token" > "${STAGE_FILE}"; exit 1
+              fi
+            else
             printf '%s' "${REPORTS_DEPLOY_KEY}" > /tmp/reports_key
             chmod 600 /tmp/reports_key
             if ! ssh-keygen -y -f /tmp/reports_key > /tmp/reports_key.pub 2>/tmp/reports_key.err; then
@@ -164,6 +172,7 @@ jobs:
                 echo "clone:other" > "${STAGE_FILE}"
               fi
               exit 1
+            fi
             fi
 
             # Keep Allure trends: reuse the previous report's history for this environment.
