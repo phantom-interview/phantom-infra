@@ -146,7 +146,19 @@ jobs:
             chmod 600 /tmp/reports_key
             export GIT_SSH_COMMAND="ssh -i /tmp/reports_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
             echo "clone" > "${STAGE_FILE}"
-            git clone --depth 1 "git@github.com:${REPORTS_REPO}.git" /tmp/reports
+            ssh-keygen -lf /tmp/reports_key 2>/dev/null | awk '{print "key_fingerprint="$2}' > /tmp/report_fingerprint || true
+            if ! git clone --depth 1 "git@github.com:${REPORTS_REPO}.git" /tmp/reports > /tmp/clone.log 2>&1; then
+              if grep -q "Permission denied" /tmp/clone.log; then
+                echo "clone:auth" > "${STAGE_FILE}"
+              elif grep -qi "Repository not found\|does not exist\|not found" /tmp/clone.log; then
+                echo "clone:repo_or_access" > "${STAGE_FILE}"
+              elif grep -q "Could not resolve" /tmp/clone.log; then
+                echo "clone:network" > "${STAGE_FILE}"
+              else
+                echo "clone:other" > "${STAGE_FILE}"
+              fi
+              exit 1
+            fi
 
             # Keep Allure trends: reuse the previous report's history for this environment.
             if [ -d "/tmp/reports/latest-${ENVIRONMENT}/history" ]; then
@@ -184,8 +196,15 @@ jobs:
           set -e
           if [ "${RC}" -ne 0 ]; then
             STAGE=$(cat "${STAGE_FILE}" 2>/dev/null || echo unknown)
+            FP=$(cat /tmp/report_fingerprint 2>/dev/null || true)
             echo "::warning::Allure report generation failed (stage: ${STAGE})"
-            echo "Allure report was not published (failed at: ${STAGE}). Check REPORTS_REPO, the deploy key's write access, and reports-repo branch protection." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "Allure report was not published (failed at: ${STAGE})."
+              if [ -n "${FP}" ]; then echo "Deploy key ${FP} (compare with the reports repo deploy key)."; fi
+              if [ "${STAGE}" = "clone:auth" ]; then echo "The key was rejected: check that REPORTS_DEPLOY_KEY is the private key whose public half is on the reports repo."; fi
+              if [ "${STAGE}" = "clone:repo_or_access" ]; then echo "The key is valid but has no access: check REPORTS_REPO and that the deploy key is on that repository."; fi
+              if [ "${STAGE}" = "push" ]; then echo "The deploy key needs write access on the reports repo."; fi
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Report result
