@@ -194,10 +194,37 @@ jobs:
             rm -rf "/tmp/reports/latest-${ENVIRONMENT}"
             cp -r /tmp/allure-report "/tmp/reports/latest-${ENVIRONMENT}"
 
-            # Retention: keep the newest 50 run directories per environment.
+            # Retention: keep the newest 10 run directories per environment (a hosting file budget).
             if [ -d "/tmp/reports/${ENVIRONMENT}" ]; then
-              ls -1dt "/tmp/reports/${ENVIRONMENT}"/*/ 2>/dev/null | tail -n +51 | xargs -r rm -rf
+              ls -1dt "/tmp/reports/${ENVIRONMENT}"/*/ 2>/dev/null | tail -n +11 | xargs -r rm -rf
             fi
+
+            # A small landing page so the hosted site is navigable.
+            {
+              echo '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+              echo '<meta name="robots" content="noindex"><title>Phantom CI reports</title>'
+              echo '<style>body{font-family:system-ui,sans-serif;max-width:56rem;margin:3rem auto;padding:0 1rem}'
+              echo 'h1{font-size:1.5rem}li{margin:.35rem 0}a{color:#3355ff}</style></head><body>'
+              echo '<h1>Phantom CI reports</h1><ul>'
+              for env in staging production pr; do
+                if [ -d "/tmp/reports/latest-${env}" ]; then
+                  echo "<li><a href=\"latest-${env}/index.html\">Latest ${env}</a></li>"
+                fi
+              done
+              echo '</ul>'
+              for env in staging production pr; do
+                if [ -d "/tmp/reports/${env}" ]; then
+                  echo "<h2>Recent ${env} runs</h2><ul>"
+                  for dir in $(ls -1dt "/tmp/reports/${env}"/*/ 2>/dev/null | head -5); do
+                    rel="${dir#/tmp/reports/}"
+                    echo "<li><a href=\"${rel}index.html\">${rel}</a></li>"
+                  done
+                  echo '</ul>'
+                fi
+              done
+              echo '</body></html>'
+            } > /tmp/reports/index.html
+            printf 'User-agent: *\nDisallow: /\n' > /tmp/reports/robots.txt
 
             echo "push" > "${STAGE_FILE}"
             cd /tmp/reports
