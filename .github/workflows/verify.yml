@@ -224,12 +224,8 @@ jobs:
           fi
           gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
             -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${TARGET}" > /dev/null
-          gh api -X POST "repos/${API_REPO}/check-runs" \
-            -f name="phantom/coverage" -f head_sha="${SHA}" -f status=completed \
-            -f conclusion="${STATE}" \
-            -f "output[title]=Verification ${STATE}" \
-            -f "output[summary]=${DESC}. Detailed report: ${TARGET}" \
-            > /dev/null || echo "::warning::check-run not created (grant Checks: write to API_STATUS_TOKEN)"
+          # A Check Run needs the Checks permission; the commit status above is the gate and the
+          # Allure report is the detail surface, so no check-run is created.
 
   staging:
     needs: coverage
