@@ -69,7 +69,7 @@ jobs:
           GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
         run: |
           gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
-            -f state=pending -f context="${STATUS}" -f description="verification running"
+            -f state=pending -f context="${STATUS}" -f description="verification running" > /dev/null
 
       - name: Checkout source
         uses: actions/checkout@v4
@@ -203,7 +203,7 @@ jobs:
             STATE=failure; DESC="verification failed — not deployable"
           fi
           gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
-            -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${TARGET}"
+            -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${TARGET}" > /dev/null
           gh api -X POST "repos/${API_REPO}/check-runs" \
             -f name="phantom/coverage" -f head_sha="${SHA}" -f status=completed \
             -f conclusion="${STATE}" \
@@ -247,7 +247,7 @@ jobs:
           GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
         run: |
           gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
-            -f state=pending -f context="${STATUS}" -f description="staging deploy + E2E"
+            -f state=pending -f context="${STATUS}" -f description="staging deploy + E2E" > /dev/null
 
       - name: Head check
         id: head
@@ -299,4 +299,4 @@ jobs:
             DESC="staging verification failed — not deployable"; STATE=failure
           fi
           gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
-            -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${RUN_URL}"
+            -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${RUN_URL}" > /dev/null
