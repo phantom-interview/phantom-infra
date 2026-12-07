@@ -107,7 +107,7 @@ jobs:
             uv run mypy src
             mkdir -p reports
             uv run pytest -q --junitxml=reports/junit.xml --alluredir=allure-results \
-              --cov=phantom_api --cov-report=json:coverage.json --cov-fail-under=72
+              --cov=phantom_api --cov-report=json:coverage.json --cov-fail-under=95
             cd phantom-contracts
             uv sync
             uv run ruff check .
