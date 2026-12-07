@@ -180,8 +180,9 @@ jobs:
             git push origin HEAD:main > /dev/null 2>&1
             echo "report_url=https://github.com/${REPORTS_REPO}/tree/main/${ENVIRONMENT}/${SHA:0:7}-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
           ) > /tmp/allure.log 2>&1
+          RC=$?
           set -e
-          if [ $? -ne 0 ]; then
+          if [ "${RC}" -ne 0 ]; then
             STAGE=$(cat "${STAGE_FILE}" 2>/dev/null || echo unknown)
             echo "::warning::Allure report generation failed (stage: ${STAGE})"
             echo "Allure report was not published (failed at: ${STAGE}). Check REPORTS_REPO, the deploy key's write access, and reports-repo branch protection." >> "$GITHUB_STEP_SUMMARY"
