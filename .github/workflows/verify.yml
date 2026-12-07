@@ -118,6 +118,15 @@ jobs:
           echo "exit_code=${CODE}" >> "$GITHUB_OUTPUT"
           if [ "${CODE}" -ne 0 ]; then echo "Verification failed; the report will contain the details"; fi
 
+      - name: Dependency audit (output suppressed)
+        working-directory: api
+        run: |
+          set +e
+          (uv export --format requirements-txt --no-hashes -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt) > /tmp/audit.log 2>&1
+          RC=$?
+          set -e
+          if [ "${RC}" -ne 0 ]; then echo "Dependency audit failed"; exit 1; fi
+
       - name: Publish report (output suppressed)
         if: always()
         id: report
@@ -344,6 +353,42 @@ jobs:
             code=$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}${path}")
             if [ "${code}" != "200" ]; then echo "smoke failed: ${path} -> ${code}"; exit 1; fi
           done
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.API_REPO }}
+          ref: ${{ env.SHA }}
+          ssh-key: ${{ secrets.API_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: api
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Staging E2E (output suppressed)
+        if: steps.head.outputs.ok == 'true'
+        working-directory: api
+        env:
+          PHANTOM_STAGING_BASE_URL: ${{ env.BASE_URL }}
+          PHANTOM_STAGING_TEST_OTP: ${{ secrets.STAGING_TEST_OTP }}
+          PHANTOM_STAGING_ADMIN_EMAIL: ${{ secrets.STAGING_ADMIN_EMAIL }}
+          PHANTOM_STAGING_ADMIN_PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+          PHANTOM_STAGING_SEEDED_EMAIL: ${{ secrets.STAGING_SEEDED_EMAIL }}
+          PHANTOM_STAGING_SEEDED_PASSWORD: ${{ secrets.STAGING_SEEDED_PASSWORD }}
+          PHANTOM_STAGING_RAZORPAY_WEBHOOK_SECRET: ${{ secrets.STAGING_RAZORPAY_WEBHOOK_SECRET }}
+          PHANTOM_STAGING_AI: ${{ secrets.STAGING_AI }}
+        run: |
+          set +e
+          uv run pytest tests/test_staging_e2e.py -q > /tmp/e2e.log 2>&1
+          RC=$?
+          set -e
+          if [ "${RC}" -ne 0 ]; then echo "Staging E2E failed"; exit 1; fi
 
       - name: Report result
         if: always()
