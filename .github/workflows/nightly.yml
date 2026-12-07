@@ -1,0 +1,187 @@
+name: Nightly
+
+# Drift/flakiness detector: full coverage suite + staging E2E twice, paid AI/speech only on request.
+# Never deploys and never blocks a merge.
+on:
+  schedule:
+    - cron: "0 21 * * *" # 02:30 Asia/Kolkata
+  workflow_dispatch:
+    inputs:
+      include_paid:
+        description: "Run the paid AI/speech E2E flows"
+        type: boolean
+        default: false
+      ref:
+        description: "branch to verify"
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  REF: ${{ github.event.inputs.ref || 'main' }}
+  API_REPO: ${{ secrets.API_REPO_NAME }}
+  ALLURE_VERSION: "2.30.0"
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    env:
+      STATUS: phantom/nightly
+      PHANTOM_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/phantom_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: phantom_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Resolve the head commit
+        id: head
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+        run: |
+          SHA=$(gh api "repos/${API_REPO}/commits/${REF}" --jq .sha)
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "::add-mask::${SHA}"
+          echo "::add-mask::${API_REPO}"
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.API_REPO }}
+          ref: ${{ steps.head.outputs.sha }}
+          ssh-key: ${{ secrets.API_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: api
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Coverage suite (output suppressed)
+        id: coverage
+        working-directory: api
+        run: |
+          set +e
+          (
+            set -euo pipefail
+            uv sync --frozen
+            uv run ruff check .
+            uv run ruff format --check .
+            uv run mypy src
+            uv run pytest -q --cov=phantom_api --cov-fail-under=95 \
+              --junitxml=/tmp/coverage-junit.xml
+          ) > /tmp/nightly-coverage.log 2>&1
+          RC=$?
+          set -e
+          echo "exit_code=${RC}" >> "$GITHUB_OUTPUT"
+          if [ "${RC}" -ne 0 ]; then echo "Nightly coverage failed"; fi
+
+      - name: Flaky check — staging E2E twice
+        id: e2e
+        working-directory: api
+        env:
+          PHANTOM_STAGING_BASE_URL: ${{ secrets.STAGING_BASE_URL }}
+          PHANTOM_STAGING_TEST_OTP: ${{ secrets.STAGING_TEST_OTP }}
+          PHANTOM_STAGING_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          PHANTOM_STAGING_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+          PHANTOM_STAGING_SEEDED_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
+          PHANTOM_STAGING_SEEDED_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
+          PHANTOM_STAGING_RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
+          PHANTOM_STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+          PHANTOM_STAGING_AI: ${{ github.event.inputs.include_paid == 'true' && '1' || '' }}
+        run: |
+          set +e
+          (
+            set -euo pipefail
+            for run in 1 2; do
+              uv run pytest tests/test_staging_e2e.py -q \
+                --junitxml="/tmp/e2e-${run}.xml" || true
+            done
+            python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+
+          def failed(path):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  return {"<suite>"}
+              return {
+                  case.get("classname", "") + "::" + case.get("name", "")
+                  for case in root.iter("testcase")
+                  if case.find("failure") is not None or case.find("error") is not None
+              }
+
+          first, second = failed("/tmp/e2e-1.xml"), failed("/tmp/e2e-2.xml")
+          flaky = bool((first or second) and first != second)
+          print(f"failed_first={len(first)} failed_second={len(second)} flaky={flaky}")
+          with open("/tmp/e2e-flaky", "w") as out:
+              out.write("1" if flaky else "0")
+          with open("/tmp/e2e-failures", "w") as out:
+              out.write("\n".join(sorted(first & second)))
+          sys.exit(0)
+          PY
+          ) > /tmp/nightly-e2e.log 2>&1
+          RC=$?
+          set -e
+          echo "exit_code=${RC}" >> "$GITHUB_OUTPUT"
+          if [ "${RC}" -ne 0 ]; then echo "Nightly E2E failed"; fi
+
+      - name: Dependency audit (output suppressed)
+        working-directory: api
+        run: |
+          set +e
+          (uv export --format requirements-txt --no-hashes -o /tmp/req.txt && uvx pip-audit -r /tmp/req.txt) > /tmp/nightly-audit.log 2>&1
+          RC=$?
+          set -e
+          if [ "${RC}" -ne 0 ]; then echo "Nightly dependency audit failed"; fi
+
+      - name: Publish the nightly report
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.API_STATUS_TOKEN }}
+          COVERAGE_RC: ${{ steps.coverage.outputs.exit_code }}
+          E2E_RC: ${{ steps.e2e.outputs.exit_code }}
+          SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          set -euo pipefail
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          STATE=success; DESC="nightly green"
+          if [ "${COVERAGE_RC}" != "0" ] || [ "${E2E_RC}" != "0" ]; then
+            STATE=failure; DESC="nightly failed"
+          fi
+          gh api -X POST "repos/${API_REPO}/statuses/${SHA}" \
+            -f state="${STATE}" -f context="${STATUS}" -f description="${DESC}" -f target_url="${RUN_URL}" > /dev/null
+          FLAKY=$(cat /tmp/e2e-flaky 2>/dev/null || echo unknown)
+          {
+            echo "commit: ${SHA}"
+            echo "coverage: ${COVERAGE_RC}"
+            echo "staging e2e: ${E2E_RC}"
+            echo "flaky: ${FLAKY}"
+            echo "run: ${RUN_URL}"
+          } > /tmp/nightly-summary.txt
+          if ! gh issue create --repo "${API_REPO}" \
+            --title "Nightly $(date -u +%F) — ${DESC}" \
+            --body-file /tmp/nightly-summary.txt > /dev/null 2>&1; then
+            echo "::warning::nightly issue not created (token lacks Issues: write)"
+          fi
+          if [ "${STATE}" = "failure" ]; then exit 1; fi
