@@ -97,8 +97,10 @@ jobs:
         working-directory: api
         run: |
           set +e
+          STAGE_FILE=/tmp/report_stage
           (
             set -euo pipefail
+            echo "configure" > "${STAGE_FILE}"
             uv sync --frozen
             uv run ruff check .
             uv run ruff format --check .
@@ -124,8 +126,10 @@ jobs:
           REPORTS_DEPLOY_KEY: ${{ secrets.REPORTS_DEPLOY_KEY }}
         run: |
           set +e
+          STAGE_FILE=/tmp/report_stage
           (
             set -euo pipefail
+            echo "setup" > "${STAGE_FILE}"
             if [ -n "${PR}" ]; then
               ENVIRONMENT=pr
             elif [ "${REF}" = "production" ]; then
@@ -141,6 +145,7 @@ jobs:
             printf '%s' "${REPORTS_DEPLOY_KEY}" > /tmp/reports_key
             chmod 600 /tmp/reports_key
             export GIT_SSH_COMMAND="ssh -i /tmp/reports_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            echo "clone" > "${STAGE_FILE}"
             git clone --depth 1 "git@github.com:${REPORTS_REPO}.git" /tmp/reports
 
             # Keep Allure trends: reuse the previous report's history for this environment.
@@ -152,6 +157,7 @@ jobs:
               | tar -xz -C /tmp
             printf 'environment=%s\ncommit=%s\nref=%s\n' "${ENVIRONMENT}" "${SHA}" "${REF}" \
               > api/allure-results/environment.properties
+            echo "generate" > "${STAGE_FILE}"
             /tmp/allure-${ALLURE_VERSION}/bin/allure generate api/allure-results \
               -o /tmp/allure-report --clean
 
@@ -166,6 +172,7 @@ jobs:
               ls -1dt "/tmp/reports/${ENVIRONMENT}"/*/ 2>/dev/null | tail -n +51 | xargs -r rm -rf
             fi
 
+            echo "push" > "${STAGE_FILE}"
             cd /tmp/reports
             git add .
             git -c user.name="phantom-ci" -c user.email="ci@phantominterview.in" \
@@ -175,8 +182,9 @@ jobs:
           ) > /tmp/allure.log 2>&1
           set -e
           if [ $? -ne 0 ]; then
-            echo "::warning::Allure report generation failed"
-            echo "Allure report was not published — check REPORTS_REPO and REPORTS_DEPLOY_KEY." >> "$GITHUB_STEP_SUMMARY"
+            STAGE=$(cat "${STAGE_FILE}" 2>/dev/null || echo unknown)
+            echo "::warning::Allure report generation failed (stage: ${STAGE})"
+            echo "Allure report was not published (failed at: ${STAGE}). Check REPORTS_REPO, the deploy key's write access, and reports-repo branch protection." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Report result
