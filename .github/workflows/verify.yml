@@ -281,10 +281,61 @@ jobs:
           # A Check Run needs the Checks permission; the commit status above is the gate and the
           # Allure report is the detail surface, so no check-run is created.
 
-  staging:
+  migrate:
     needs: coverage
     if: >-
       needs.coverage.result == 'success' &&
+      github.event_name == 'repository_dispatch' &&
+      github.event.client_payload.ref == 'main' &&
+      github.event.client_payload.pr == ''
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+    steps:
+      - name: Mask identifiers
+        run: |
+          echo "::add-mask::${SHA}"
+          echo "::add-mask::${API_REPO}"
+          echo "::add-mask::${STAGING_DB_URL}"
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.API_REPO }}
+          ref: ${{ env.SHA }}
+          ssh-key: ${{ secrets.API_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: api
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Migrate staging (output suppressed)
+        working-directory: api
+        run: |
+          set +e
+          (
+            set -euo pipefail
+            if [ -z "${STAGING_DB_URL}" ]; then echo "STAGING_DB_URL is not configured"; exit 1; fi
+            uv sync --frozen
+            export PHANTOM_API_DATABASE_URL="$(uv run python -c 'import os; from phantom_api.core.db import normalize_database_url; print(normalize_database_url(os.environ["STAGING_DB_URL"]))')"
+            uv run alembic upgrade head
+          ) > /tmp/migrate.log 2>&1
+          RC=$?
+          set -e
+          if [ "${RC}" -ne 0 ]; then echo "Staging migration failed"; exit 1; fi
+
+  staging:
+    needs: [coverage, migrate]
+    if: >-
+      needs.coverage.result == 'success' &&
+      needs.migrate.result == 'success' &&
       github.event_name == 'repository_dispatch' &&
       github.event.client_payload.ref == 'main' &&
       github.event.client_payload.pr == ''
