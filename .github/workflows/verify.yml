@@ -449,10 +449,26 @@ jobs:
           PHANTOM_STAGING_AI: ${{ secrets.STAGING_AI }}
         run: |
           set +e
-          uv run pytest tests/test_staging_e2e.py -q > /tmp/e2e.log 2>&1
+          uv run pytest tests/test_staging_e2e.py -q --junitxml=/tmp/e2e.xml > /tmp/e2e.log 2>&1
           RC=$?
           set -e
-          if [ "${RC}" -ne 0 ]; then echo "Staging E2E failed"; exit 1; fi
+          if [ "${RC}" -ne 0 ]; then
+            FAILED=$(python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          try:
+              root = ET.parse("/tmp/e2e.xml").getroot()
+          except Exception:
+              print("unknown")
+              raise SystemExit(0)
+          names = [c.get("name", "?") for c in root.iter("testcase")
+                   if c.find("failure") is not None or c.find("error") is not None]
+          print(", ".join(names) or "suite-error")
+          PY
+            )
+            echo "Staging E2E failed: ${FAILED}"
+            echo "Staging E2E failed: ${FAILED}" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Report result
         if: always()
