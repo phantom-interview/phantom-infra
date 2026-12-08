@@ -324,12 +324,24 @@ jobs:
             set -euo pipefail
             if [ -z "${STAGING_DB_URL}" ]; then echo "STAGING_DB_URL is not configured"; exit 1; fi
             uv sync --frozen
-            export PHANTOM_API_DATABASE_URL="$(uv run python -c 'import os; from phantom_api.core.db import normalize_database_url; print(normalize_database_url(os.environ["STAGING_DB_URL"]))')"
+            export PHANTOM_API_DATABASE_URL="${STAGING_DB_URL}"
             uv run alembic upgrade head
           ) > /tmp/migrate.log 2>&1
           RC=$?
           set -e
-          if [ "${RC}" -ne 0 ]; then echo "Staging migration failed"; exit 1; fi
+          if [ "${RC}" -ne 0 ]; then
+            REASON=other
+            if grep -qiE "could not connect|network is unreachable|connection refused|getaddrinfo|timeout|server closed" /tmp/migrate.log; then
+              REASON=connectivity
+            elif grep -qiE "password authentication|authentication failed|no pg_hba|invalid password|role .* does not exist" /tmp/migrate.log; then
+              REASON=authentication
+            elif grep -qiE "multiple head|can't locate revision|target database is not up to date|already exists|duplicate key|undefined table" /tmp/migrate.log; then
+              REASON=schema
+            fi
+            echo "Staging migration failed (${REASON})"
+            echo "Staging migration failed: ${REASON}. Check STAGING_DB_URL (Supabase session pooler/IPv4, encoded password) and alembic state." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   staging:
     needs: [coverage, migrate]
