@@ -339,7 +339,16 @@ jobs:
               REASON=schema
             fi
             echo "Staging migration failed (${REASON})"
-            echo "Staging migration failed: ${REASON}. Check STAGING_DB_URL (Supabase session pooler/IPv4, encoded password) and alembic state." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "Staging migration failed: ${REASON}. Check STAGING_DB_URL (Supabase session pooler/IPv4, encoded password) and alembic state."
+              echo ""
+              echo "Sanitized migration error tail:"
+              echo '```'
+              tail -n 25 /tmp/migrate.log \
+                | sed -E 's#postgres(ql)?(\+asyncpg)?://[^ ]+#postgres://[redacted]#g' \
+                | sed -E 's#/home/runner/work/[^ ]*#<workspace>#g'
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
