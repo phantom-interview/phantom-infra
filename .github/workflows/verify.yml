@@ -292,12 +292,14 @@ jobs:
     environment: staging
     env:
       STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+      STAGING_MIGRATION_DB_URL: ${{ secrets.STAGING_MIGRATION_DB_URL }}
     steps:
       - name: Mask identifiers
         run: |
           echo "::add-mask::${SHA}"
           echo "::add-mask::${API_REPO}"
           echo "::add-mask::${STAGING_DB_URL}"
+          echo "::add-mask::${STAGING_MIGRATION_DB_URL}"
 
       - name: Checkout source
         uses: actions/checkout@v4
@@ -322,9 +324,12 @@ jobs:
           set +e
           (
             set -euo pipefail
-            if [ -z "${STAGING_DB_URL}" ]; then echo "STAGING_DB_URL is not configured"; exit 1; fi
+            MIGRATION_URL="${STAGING_MIGRATION_DB_URL:-$STAGING_DB_URL}"
+            if [ -z "$MIGRATION_URL" ]; then echo "STAGING_MIGRATION_DB_URL/STAGING_DB_URL is not configured"; exit 1; fi
             uv sync --frozen
-            export PHANTOM_API_DATABASE_URL="${STAGING_DB_URL}"
+            # Migrations use session/direct, never the app runtime transaction pooler.
+            export PHANTOM_MIGRATION_DATABASE_URL="$MIGRATION_URL"
+            export PHANTOM_API_DATABASE_URL="$MIGRATION_URL"
             uv run alembic upgrade head
           ) > /tmp/migrate.log 2>&1
           RC=$?
