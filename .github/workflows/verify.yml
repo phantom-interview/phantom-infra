@@ -331,7 +331,7 @@ jobs:
           set -e
           if [ "${RC}" -ne 0 ]; then
             REASON=other
-            if grep -qiE "could not connect|network is unreachable|connection refused|getaddrinfo|timeout|server closed" /tmp/migrate.log; then
+            if grep -qiE "could not connect|network is unreachable|connection refused|getaddrinfo|timeout|server closed|max clients|EMAXCONNSESSION|too many connections|pool_size" /tmp/migrate.log; then
               REASON=connectivity
             elif grep -qiE "password authentication|authentication failed|no pg_hba|invalid password|role .* does not exist" /tmp/migrate.log; then
               REASON=authentication
