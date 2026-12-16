@@ -427,7 +427,12 @@ jobs:
         run: |
           set -euo pipefail
           for path in /health /health/ready /api/public/payments/pricing /api/public/blogs /api/desktop/auth/registration-settings; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}${path}")
+            code=""
+            for _ in $(seq 1 6); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}${path}")
+              [ "${code}" = "200" ] && break
+              sleep 3
+            done
             if [ "${code}" != "200" ]; then echo "smoke failed: ${path} -> ${code}"; exit 1; fi
           done
 
