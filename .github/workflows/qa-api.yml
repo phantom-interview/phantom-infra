@@ -1,5 +1,7 @@
 name: QA API
 on:
+  repository_dispatch:
+    types: [api-commit]
   workflow_dispatch:
     inputs:
       environment:

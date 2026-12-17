@@ -1,5 +1,7 @@
 name: QA UI
 on:
+  repository_dispatch:
+    types: [website-commit]
   workflow_dispatch:
     inputs:
       environment:
