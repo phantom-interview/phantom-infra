@@ -1,0 +1,66 @@
+name: QA UI
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        default: staging
+        type: choice
+        options: [staging]
+      suite:
+        description: Catalog suite filter
+        required: true
+        default: p0
+        type: string
+      version:
+        description: Optional version label
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: read
+jobs:
+  qa-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: qase
+    env:
+      PHANTOM_STAGING_BASE_URL: https://staging.phantominterview.in
+      QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_TESTOPS_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_PROJECT: PU
+      QASE_RUN_TITLE: UI staging ${{ github.sha }}
+    steps:
+      - name: Checkout QA assets
+        uses: actions/checkout@v4
+        with:
+          repository: phantom-interview/phantom-qa
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: phantom-qa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: phantom-qa/package-lock.json
+      - name: Install
+        working-directory: phantom-qa
+        run: npm ci --no-audit --no-fund
+      - name: Install browser
+        working-directory: phantom-qa
+        run: npx playwright install --with-deps chromium
+      - name: Validate catalog
+        working-directory: phantom-qa
+        run: node scripts/verify-catalog.mjs
+      - name: Run UI smoke
+        working-directory: phantom-qa
+        shell: bash
+        run: |
+          if [ -n "$QASE_API_TOKEN" ]; then
+            export QASE_MODE=testops
+          else
+            export QASE_MODE=off
+          fi
+          npx playwright test

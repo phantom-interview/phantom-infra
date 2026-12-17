@@ -1,0 +1,67 @@
+name: QA API
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        default: staging
+        type: choice
+        options: [staging]
+      suite:
+        description: Catalog suite filter
+        required: true
+        default: p0
+        type: string
+      version:
+        description: Optional version label
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: read
+jobs:
+  qa-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: qase
+    env:
+      PHANTOM_STAGING_BASE_URL: https://phantom-api-dev.phantominterview.in
+      QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_TESTOPS_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_TESTOPS_PROJECT: PA
+      QASE_TESTOPS_RUN_TITLE: API staging ${{ github.sha }}
+      PHANTOM_STAGING_SEEDED_EMAIL: ${{ secrets.PHANTOM_STAGING_SEEDED_EMAIL }}
+      PHANTOM_STAGING_SEEDED_PASSWORD: ${{ secrets.PHANTOM_STAGING_SEEDED_PASSWORD }}
+      PHANTOM_WORKER_HEALTH_URL: ${{ secrets.PHANTOM_WORKER_HEALTH_URL }}
+    steps:
+      - name: Checkout QA assets
+        uses: actions/checkout@v4
+        with:
+          repository: phantom-interview/phantom-qa
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: phantom-qa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install QA dependencies
+        working-directory: phantom-qa
+        run: pip install -r requirements.txt
+      - name: Validate catalog
+        working-directory: phantom-qa
+        run: node scripts/verify-catalog.mjs
+      - name: Run API smoke
+        working-directory: phantom-qa
+        shell: bash
+        run: |
+          if [ -n "$QASE_API_TOKEN" ]; then
+            export QASE_MODE=testops
+          else
+            export QASE_MODE=off
+          fi
+          pytest tests/api -q
