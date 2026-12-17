@@ -271,6 +271,12 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Complete Qase E2E run
+        if: always() && env.QASE_TESTOPS_RUN_ID != ''
+        working-directory: qa
+        continue-on-error: true
+        run: node qase-cli/run-manager.mjs complete --project PA
+
       - name: Report result
         if: always()
         env:
@@ -391,6 +397,9 @@ jobs:
       STATUS: phantom/staging-e2e
       BASE_URL: ${{ secrets.STAGING_BASE_URL }}
       DEPLOY_HOOK: ${{ secrets.STAGING_DEPLOY_HOOK }}
+      QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_TESTOPS_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_TESTOPS_PROJECT: PA
     steps:
       - name: Validate configuration
         env:
@@ -490,6 +499,14 @@ jobs:
         working-directory: qa
         run: pip install -r requirements.txt
 
+      - name: Start Qase E2E run
+        if: steps.head.outputs.ok == 'true' && env.QASE_API_TOKEN != ''
+        working-directory: qa
+        run: |
+          set -euo pipefail
+          node qase-cli/run-manager.mjs start             --project PA             --keys PA-E2E-AUTH-0001,PA-E2E-AUTH-0002,PA-E2E-AUTH-0003,PA-E2E-BILL-0001,PA-E2E-BILL-0002,PA-E2E-ADMIN-0001,PA-E2E-AI-0001             --title "Staging E2E ${SHA}" > /tmp/qase-e2e.json
+          echo "QASE_TESTOPS_RUN_ID=$(jq -r '.id' /tmp/qase-e2e.json)" >> "$GITHUB_ENV"
+
       - name: Staging E2E (output suppressed)
         if: steps.head.outputs.ok == 'true'
         working-directory: qa
@@ -525,6 +542,12 @@ jobs:
             echo "Staging E2E failed: ${FAILED}" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+
+      - name: Complete Qase E2E run
+        if: always() && env.QASE_TESTOPS_RUN_ID != ''
+        working-directory: qa
+        continue-on-error: true
+        run: node qase-cli/run-manager.mjs complete --project PA
 
       - name: Report result
         if: always()
