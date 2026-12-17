@@ -522,6 +522,7 @@ jobs:
           PHANTOM_STAGING_AI: ${{ secrets.STAGING_AI }}
         run: |
           set +e
+          if [ -n "$QASE_API_TOKEN" ]; then export QASE_MODE=testops; else export QASE_MODE=off; fi
           pytest tests/api/test_staging_e2e.py -q --junitxml=/tmp/e2e.xml > /tmp/e2e.log 2>&1
           RC=$?
           set -e
