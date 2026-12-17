@@ -29,6 +29,7 @@ jobs:
     environment: qase
     env:
       PHANTOM_STAGING_BASE_URL: https://staging.phantominterview.in
+      PHANTOM_STAGING_WEBSITE_URL: https://staging.phantominterview.in
       QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
       QASE_TESTOPS_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
       QASE_PROJECT: PU

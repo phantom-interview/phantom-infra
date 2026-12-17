@@ -66,6 +66,16 @@ jobs:
           show-progress: false
           path: api
 
+      - name: Checkout QA tests
+        uses: actions/checkout@v4
+        with:
+          repository: phantom-interview/phantom-qa
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          show-progress: false
+          path: qa
+
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -96,9 +106,13 @@ jobs:
           echo "exit_code=${RC}" >> "$GITHUB_OUTPUT"
           if [ "${RC}" -ne 0 ]; then echo "Nightly coverage failed"; fi
 
+      - name: Install QA dependencies
+        working-directory: qa
+        run: pip install -r requirements.txt
+
       - name: Flaky check — staging E2E twice
         id: e2e
-        working-directory: api
+        working-directory: qa
         env:
           PHANTOM_STAGING_BASE_URL: ${{ secrets.STAGING_BASE_URL }}
           PHANTOM_STAGING_TEST_OTP: ${{ secrets.STAGING_TEST_OTP }}
@@ -114,7 +128,7 @@ jobs:
           (
             set -euo pipefail
             for run in 1 2; do
-              uv run pytest tests/test_staging_e2e.py -q \
+              pytest tests/api/test_staging_e2e.py -q \
                 --junitxml="/tmp/e2e-${run}.xml" || true
             done
             python3 - <<'PY'
