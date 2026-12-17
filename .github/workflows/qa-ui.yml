@@ -57,6 +57,16 @@ jobs:
       - name: Validate catalog
         working-directory: phantom-qa
         run: node scripts/verify-catalog.mjs
+      - name: Start Qase run
+        if: env.QASE_API_TOKEN != ''
+        working-directory: phantom-qa
+        env:
+          QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          node qase-cli/run-manager.mjs start             --project PU             --keys PU-SMK-WEB-0001,PU-SMK-WEB-0002,PU-SMK-DL-0001,PU-SMK-DL-0002,PU-SMK-ADMIN-0001,PU-E2E-WEB-0001             --title "UI smoke ${GITHUB_SHA}" > /tmp/qase-run.json
+          echo "QASE_TESTOPS_RUN_ID=$(jq -r '.id' /tmp/qase-run.json)" >> "$GITHUB_ENV"
+
       - name: Run UI smoke
         working-directory: phantom-qa
         shell: bash
@@ -67,3 +77,11 @@ jobs:
             export QASE_MODE=off
           fi
           npx playwright test
+
+      - name: Complete Qase run
+        if: always() && env.QASE_TESTOPS_RUN_ID != ''
+        working-directory: phantom-qa
+        continue-on-error: true
+        env:
+          QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+        run: node qase-cli/run-manager.mjs complete --project PU
