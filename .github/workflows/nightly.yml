@@ -30,6 +30,7 @@ env:
 jobs:
   nightly:
     runs-on: ubuntu-latest
+    environment: qase
     env:
       STATUS: phantom/nightly
       PHANTOM_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/phantom_test
