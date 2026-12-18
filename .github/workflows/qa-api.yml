@@ -77,7 +77,7 @@ jobs:
           else
             export QASE_MODE=off
           fi
-          pytest tests/api/test_smoke.py tests/api/test_worker_health.py -q
+          PYTHONPATH=. pytest -p qase_pytest_plugin tests/api/test_smoke.py tests/api/test_worker_health.py -q
 
       - name: Complete Qase run
         if: always() && env.QASE_TESTOPS_RUN_ID != ''

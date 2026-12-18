@@ -542,7 +542,7 @@ jobs:
         run: |
           set +e
           if [ -n "$QASE_API_TOKEN" ]; then export QASE_MODE=testops; else export QASE_MODE=off; fi
-          pytest tests/api/test_staging_e2e.py -q --junitxml=/tmp/e2e.xml > /tmp/e2e.log 2>&1
+          PYTHONPATH=. pytest -p qase_pytest_plugin tests/api/test_staging_e2e.py -q --junitxml=/tmp/e2e.xml > /tmp/e2e.log 2>&1
           RC=$?
           set -e
           if [ "${RC}" -ne 0 ]; then
