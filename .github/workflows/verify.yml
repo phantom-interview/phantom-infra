@@ -36,6 +36,9 @@ jobs:
     env:
       STATUS: phantom/coverage
       PHANTOM_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/phantom_test
+      QASE_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_TESTOPS_API_TOKEN: ${{ secrets.QASE_API_TOKEN }}
+      QASE_TESTOPS_PROJECT: PA
     services:
       postgres:
         image: postgres:16
@@ -103,6 +106,17 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Start Qase integration run
+        if: env.QASE_API_TOKEN != ''
+        working-directory: qa
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          KEYS=$(jq -r 'to_entries[].value.external_key' catalog/test-map.json | paste -sd, -)
+          if [ -z "$KEYS" ]; then echo "no integration keys"; exit 0; fi
+          node qase-cli/run-manager.mjs start             --project PA             --keys "$KEYS"             --title "API integration ${SHA}" > /tmp/qase-integration.json
+          echo "QASE_TESTOPS_RUN_ID=$(jq -r '.id' /tmp/qase-integration.json)" >> "$GITHUB_ENV"
+
       - name: Verify (output suppressed)
         id: tests
         working-directory: api
@@ -117,8 +131,16 @@ jobs:
             uv run ruff format --check .
             uv run mypy src
             mkdir -p reports
-            uv run pytest -q --junitxml=reports/junit.xml --alluredir=allure-results \
-              --cov=phantom_api --cov-report=json:coverage.json --cov-fail-under=95
+            if [ -n "$QASE_API_TOKEN" ]; then
+              export QASE_MODE=testops
+              export PYTHONPATH="../qa${PYTHONPATH:+:$PYTHONPATH}"
+              uv pip install qase-pytest
+              uv run pytest -q -p qase_pytest_plugin --junitxml=reports/junit.xml --alluredir=allure-results \
+                --cov=phantom_api --cov-report=json:coverage.json --cov-fail-under=95
+            else
+              uv run pytest -q --junitxml=reports/junit.xml --alluredir=allure-results \
+                --cov=phantom_api --cov-report=json:coverage.json --cov-fail-under=95
+            fi
             cd phantom-contracts
             uv sync
             uv run ruff check .
@@ -128,6 +150,12 @@ jobs:
           set -e
           echo "exit_code=${CODE}" >> "$GITHUB_OUTPUT"
           if [ "${CODE}" -ne 0 ]; then echo "Verification failed; the report will contain the details"; fi
+
+      - name: Complete Qase integration run
+        if: always() && env.QASE_TESTOPS_RUN_ID != ''
+        working-directory: qa
+        continue-on-error: true
+        run: node qase-cli/run-manager.mjs complete --project PA
 
       - name: Dependency audit (output suppressed)
         working-directory: api
